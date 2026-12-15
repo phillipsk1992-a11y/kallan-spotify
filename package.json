@@ -1,6 +1,3 @@
 {
-  "type": "commonjs",
-  "dependencies": {
-    "googleapis": "^129.0.0"
-  }
+  "type": "commonjs"
 }
