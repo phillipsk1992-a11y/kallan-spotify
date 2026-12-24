@@ -3,14 +3,9 @@
 
 var UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
 
-function widgetUrls(userId, shelf) {
-  // Goodreads takes the shelf from the label after the user id, so the colon
-  // and spaces have to survive: encodeURI leaves ":" alone, encodeURIComponent
-  // turns it into %3A and the widget silently falls back to an empty shelf.
-  var label = encodeURI("Kallan's bookshelf: " + shelf);
-  var qs = '?cover_position=&cover_size=&num_books=5&order=&shelf=&sort=&widget_bg_transparent=';
-  return ['https://www.goodreads.com/review/custom_widget/' + userId + '.' + label + qs];
-}
+var DEFAULT_WIDGET = "https://www.goodreads.com/review/custom_widget/13258755." +
+  encodeURI("Kallan's bookshelf: read") +
+  "?cover_position=&cover_size=&num_books=5&order=&shelf=&sort=&widget_bg_transparent=";
 
 // The widget is JavaScript that writes HTML, so undo the string escaping first.
 function unwrap(js) {
@@ -61,43 +56,6 @@ function parseBooks(html) {
   return books;
 }
 
-function parseListPage(html) {
-  var books = [];
-  var re = /<a[^>]*class="[^"]*bookTitle[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
-  var m;
-  while ((m = re.exec(html)) && books.length < 5) {
-    books.push({
-      book: decode(m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')),
-      author: null,
-      url: 'https://www.goodreads.com' + decode(m[1]).split('?')[0],
-      rating: null,
-    });
-  }
-  return books;
-}
-
-async function grab(url, parse, label, notes, debug) {
-  try {
-    var r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept': 'text/html,*/*' } });
-    var text = await r.text();
-    var books = parse(text);
-    notes.push({ via: label, status: r.status, length: text.length, found: books.length, head: debug ? text.slice(0, 500) : undefined });
-    return books;
-  } catch (err) {
-    notes.push({ via: label, error: String((err && err.message) || err) });
-    return [];
-  }
-}
-
-async function readShelf(userId, shelf, notes, debug) {
-  var books = await grab(widgetUrls(userId, shelf)[0], function (t) { return parseBooks(unwrap(t)); }, 'widget:' + shelf, notes, debug);
-  if (books.length) return books;
-
-  var sort = shelf === 'read' ? '&sort=date_read&order=d' : '';
-  var listUrl = 'https://www.goodreads.com/review/list/' + userId + '?shelf=' + shelf + '&per_page=5&print=true' + sort;
-  return await grab(listUrl, parseListPage, 'list:' + shelf, notes, debug);
-}
-
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -105,30 +63,29 @@ module.exports = async function handler(req, res) {
 
   if (req.method === 'OPTIONS') return res.status(200).end();
 
-  var userId = process.env.GOODREADS_USER_ID || '13258755';
+  var url = process.env.GOODREADS_WIDGET_URL || DEFAULT_WIDGET;
   var debug = req.query && req.query.debug === '1';
-  var notes = [];
 
   try {
-    var reading = await readShelf(userId, 'currently-reading', notes, debug);
-    if (reading.length) {
-      var now = reading[0];
-      now.status = 'reading';
-      now.rating = null; // a book in progress hasn't been rated
-      if (debug) now.debug = notes;
-      return res.json(now);
+    var r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept': '*/*' } });
+    var text = await r.text();
+    var books = parseBooks(unwrap(text));
+
+    if (!books.length) {
+      return res.json({
+        book: null,
+        error: 'no_books',
+        hint: 'The Goodreads widget is serving an empty shelf. Point GOODREADS_WIDGET_URL at a widget configured to show the "read" shelf.',
+        status: r.status,
+        length: text.length,
+        head: debug ? text.slice(0, 500) : undefined,
+      });
     }
 
-    var read = await readShelf(userId, 'read', notes, debug);
-    if (read.length) {
-      var last = read[0];
-      last.status = 'finished';
-      if (debug) last.debug = notes;
-      return res.json(last);
-    }
-
-    return res.json({ book: null, error: 'no_books', userId: userId, tried: notes });
+    var last = books[0];
+    last.status = 'finished';
+    return res.json(last);
   } catch (err) {
-    return res.status(500).json({ book: null, error: 'fetch_failed', detail: String((err && err.message) || err), tried: notes });
+    return res.status(500).json({ book: null, error: 'fetch_failed', detail: String((err && err.message) || err) });
   }
 };
