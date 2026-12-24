@@ -3,9 +3,7 @@
 
 var UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
 
-var DEFAULT_WIDGET = "https://www.goodreads.com/review/custom_widget/13258755." +
-  encodeURI("Kallan's bookshelf: read") +
-  "?cover_position=&cover_size=&num_books=5&order=&shelf=&sort=&widget_bg_transparent=";
+var DEFAULT_WIDGET = "https://www.goodreads.com/review/custom_widget/13258755.Kallan's%20bookshelf:%20read?cover_position=left&cover_size=small&num_books=1&order=d&shelf=read&show_author=1&show_cover=0&show_rating=1&show_review=0&show_tags=0&show_title=1&sort=date_added&widget_bg_color=FFFFFF&widget_bg_transparent=&widget_border_width=1&widget_id=1798073372&widget_text_color=000000&widget_title_size=medium&widget_width=medium";
 
 // The widget is JavaScript that writes HTML, so undo the string escaping first.
 function unwrap(js) {
