@@ -1,90 +1,115 @@
+// Reads Kallan's Goodreads shelves through the public "custom widget" endpoint.
+// The shelf RSS feeds need a personal key; this one doesn't.
+
+var UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
+
+function widgetUrls(userId, shelf) {
+  var base = 'https://www.goodreads.com/review/custom_widget/' + userId;
+  var label = encodeURIComponent("Kallan's bookshelf: " + shelf);
+  var qs = '?cover_position=&cover_size=&num_books=5&order=&sort=&widget_bg_transparent=';
+  return [
+    base + '.' + label + qs + '&shelf=' + encodeURIComponent(shelf),
+    base + '.' + label + qs + '&shelf=',
+    base + qs + '&shelf=' + encodeURIComponent(shelf),
+  ];
+}
+
+// The widget is JavaScript that writes HTML, so undo the string escaping first.
+function unwrap(js) {
+  return js
+    .replace(/\\'/g, "'")
+    .replace(/\\"/g, '"')
+    .replace(/\\\//g, '/')
+    .replace(/\\n/g, '\n')
+    .replace(/\\t/g, '\t');
+}
+
+function decode(s) {
+  return s
+    .replace(/&amp;/g, '&')
+    .replace(/&#39;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .trim();
+}
+
+function starsFrom(block) {
+  var full = (block.match(/gr_flat_red_star_active/g) || []).length;
+  var part = /gr_flat_red_star_(75|50|25)pct/.test(block);
+  if (!full && !part) return null;
+  var out = '';
+  for (var i = 0; i < full; i++) out += '\u2605';
+  if (part) out += '\u00BD';
+  return out;
+}
+
+function parseBooks(html) {
+  var blocks = html.split('gr_custom_each_container_').slice(1);
+  var books = [];
+  for (var i = 0; i < blocks.length; i++) {
+    var b = blocks[i];
+    var title = b.match(/gr_custom_title_[\s\S]*?<a[^>]*>([\s\S]*?)<\/a>/);
+    var author = b.match(/gr_custom_author_[\s\S]*?<a[^>]*>([\s\S]*?)<\/a>/);
+    var link = b.match(/gr_custom_title_[\s\S]*?<a[^>]*href="([^"]+)"/);
+    if (!title) continue;
+    books.push({
+      book: decode(title[1]),
+      author: author ? decode(author[1]) : null,
+      url: link ? decode(link[1]).split('?')[0] : null,
+      rating: starsFrom(b),
+    });
+  }
+  return books;
+}
+
+async function readShelf(userId, shelf, notes) {
+  var urls = widgetUrls(userId, shelf);
+  for (var i = 0; i < urls.length; i++) {
+    try {
+      var r = await fetch(urls[i], { headers: { 'User-Agent': UA, 'Accept': '*/*' } });
+      var text = await r.text();
+      var books = parseBooks(unwrap(text));
+      notes.push({ shelf: shelf, variant: i, status: r.status, length: text.length, found: books.length });
+      if (books.length) return books;
+    } catch (err) {
+      notes.push({ shelf: shelf, variant: i, error: String((err && err.message) || err) });
+    }
+  }
+  return [];
+}
+
 module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
-  res.setHeader('Cache-Control', 's-maxage=600, stale-while-revalidate');
+  res.setHeader('Cache-Control', 's-maxage=1800, stale-while-revalidate');
 
   if (req.method === 'OPTIONS') return res.status(200).end();
 
   var userId = process.env.GOODREADS_USER_ID || '13258755';
-  var rssKey = process.env.GOODREADS_RSS_KEY || '';
   var debug = req.query && req.query.debug === '1';
-
-  function feed(shelf) {
-    var u = 'https://www.goodreads.com/review/list_rss/' + userId + '?shelf=' + shelf;
-    if (rssKey) u += '&key=' + encodeURIComponent(rssKey);
-    return u;
-  }
-
-  // Goodreads serves an empty page to unknown clients, so look like a browser.
-  var headers = {
-    'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36',
-    'Accept': 'application/rss+xml, application/xml;q=0.9, */*;q=0.8',
-  };
-
   var notes = [];
 
   try {
-    for (var i = 0; i < 2; i++) {
-      var shelf = i === 0 ? 'currently-reading' : 'read';
-      var url = feed(shelf);
-      var response = await fetch(url, { headers: headers });
-      var text = await response.text();
-
-      notes.push({
-        shelf: shelf,
-        status: response.status,
-        length: text.length,
-        items: (text.match(/<item>/g) || []).length,
-        head: debug ? text.slice(0, 300) : undefined,
-      });
-
-      var itemMatch = text.match(/<item>([\s\S]*?)<\/item>/);
-      if (itemMatch) {
-        var parsed = parseItem(itemMatch[1]);
-        parsed.status = i === 0 ? 'reading' : 'finished';
-        if (debug) parsed.debug = notes;
-        return res.json(parsed);
-      }
+    var reading = await readShelf(userId, 'currently-reading', notes);
+    if (reading.length) {
+      var now = reading[0];
+      now.status = 'reading';
+      now.rating = null; // a book in progress hasn't been rated
+      if (debug) now.debug = notes;
+      return res.json(now);
     }
 
-    return res.json({
-      book: null,
-      error: 'no_items',
-      hasKey: Boolean(rssKey),
-      userId: userId,
-      tried: notes,
-    });
+    var read = await readShelf(userId, 'read', notes);
+    if (read.length) {
+      var last = read[0];
+      last.status = 'finished';
+      if (debug) last.debug = notes;
+      return res.json(last);
+    }
+
+    return res.json({ book: null, error: 'no_books', userId: userId, tried: notes });
   } catch (err) {
-    return res.status(500).json({ book: null, error: 'fetch_failed', detail: String(err && err.message || err), tried: notes });
+    return res.status(500).json({ book: null, error: 'fetch_failed', detail: String((err && err.message) || err), tried: notes });
   }
 };
-
-function parseItem(item) {
-  var titleMatch = item.match(/<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>/) || item.match(/<title>([\s\S]*?)<\/title>/);
-  var authorMatch = item.match(/<author_name>([\s\S]*?)<\/author_name>/);
-  var linkMatch = item.match(/<link>([\s\S]*?)<\/link>/);
-  var ratingMatch = item.match(/<user_rating>(\d+)<\/user_rating>/);
-  var readAtMatch = item.match(/<user_read_at><!\[CDATA\[([\s\S]*?)\]\]><\/user_read_at>/) || item.match(/<user_read_at>([\s\S]*?)<\/user_read_at>/);
-
-  var title = titleMatch ? titleMatch[1].trim() : null;
-  var author = authorMatch ? authorMatch[1].trim() : null;
-  var link = linkMatch ? linkMatch[1].trim() : null;
-  var rating = ratingMatch ? parseInt(ratingMatch[1], 10) : 0;
-  var readAt = readAtMatch ? readAtMatch[1].trim() : null;
-
-  var stars = null;
-  if (rating > 0) {
-    stars = '';
-    for (var i = 0; i < rating; i++) {
-      stars += '\u2605';
-    }
-  }
-
-  return {
-    book: title,
-    author: author,
-    url: link,
-    rating: stars,
-    readAt: readAt,
-  };
-}
