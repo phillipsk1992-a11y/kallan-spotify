@@ -61,20 +61,41 @@ function parseBooks(html) {
   return books;
 }
 
-async function readShelf(userId, shelf, notes, debug) {
-  var urls = widgetUrls(userId, shelf);
-  for (var i = 0; i < urls.length; i++) {
-    try {
-      var r = await fetch(urls[i], { headers: { 'User-Agent': UA, 'Accept': '*/*' } });
-      var text = await r.text();
-      var books = parseBooks(unwrap(text));
-      notes.push({ shelf: shelf, variant: i, status: r.status, length: text.length, found: books.length, head: debug ? text.slice(0, 400) : undefined, url: debug ? urls[i] : undefined });
-      if (books.length) return books;
-    } catch (err) {
-      notes.push({ shelf: shelf, variant: i, error: String((err && err.message) || err) });
-    }
+function parseListPage(html) {
+  var books = [];
+  var re = /<a[^>]*class="[^"]*bookTitle[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g;
+  var m;
+  while ((m = re.exec(html)) && books.length < 5) {
+    books.push({
+      book: decode(m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')),
+      author: null,
+      url: 'https://www.goodreads.com' + decode(m[1]).split('?')[0],
+      rating: null,
+    });
   }
-  return [];
+  return books;
+}
+
+async function grab(url, parse, label, notes, debug) {
+  try {
+    var r = await fetch(url, { headers: { 'User-Agent': UA, 'Accept': 'text/html,*/*' } });
+    var text = await r.text();
+    var books = parse(text);
+    notes.push({ via: label, status: r.status, length: text.length, found: books.length, head: debug ? text.slice(0, 500) : undefined });
+    return books;
+  } catch (err) {
+    notes.push({ via: label, error: String((err && err.message) || err) });
+    return [];
+  }
+}
+
+async function readShelf(userId, shelf, notes, debug) {
+  var books = await grab(widgetUrls(userId, shelf)[0], function (t) { return parseBooks(unwrap(t)); }, 'widget:' + shelf, notes, debug);
+  if (books.length) return books;
+
+  var sort = shelf === 'read' ? '&sort=date_read&order=d' : '';
+  var listUrl = 'https://www.goodreads.com/review/list/' + userId + '?shelf=' + shelf + '&per_page=5&print=true' + sort;
+  return await grab(listUrl, parseListPage, 'list:' + shelf, notes, debug);
 }
 
 module.exports = async function handler(req, res) {
