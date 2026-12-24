@@ -4,14 +4,12 @@
 var UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0 Safari/537.36';
 
 function widgetUrls(userId, shelf) {
-  var base = 'https://www.goodreads.com/review/custom_widget/' + userId;
-  var label = encodeURIComponent("Kallan's bookshelf: " + shelf);
-  var qs = '?cover_position=&cover_size=&num_books=5&order=&sort=&widget_bg_transparent=';
-  return [
-    base + '.' + label + qs + '&shelf=' + encodeURIComponent(shelf),
-    base + '.' + label + qs + '&shelf=',
-    base + qs + '&shelf=' + encodeURIComponent(shelf),
-  ];
+  // Goodreads takes the shelf from the label after the user id, so the colon
+  // and spaces have to survive: encodeURI leaves ":" alone, encodeURIComponent
+  // turns it into %3A and the widget silently falls back to an empty shelf.
+  var label = encodeURI("Kallan's bookshelf: " + shelf);
+  var qs = '?cover_position=&cover_size=&num_books=5&order=&shelf=&sort=&widget_bg_transparent=';
+  return ['https://www.goodreads.com/review/custom_widget/' + userId + '.' + label + qs];
 }
 
 // The widget is JavaScript that writes HTML, so undo the string escaping first.
