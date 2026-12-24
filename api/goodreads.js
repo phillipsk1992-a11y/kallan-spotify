@@ -63,14 +63,14 @@ function parseBooks(html) {
   return books;
 }
 
-async function readShelf(userId, shelf, notes) {
+async function readShelf(userId, shelf, notes, debug) {
   var urls = widgetUrls(userId, shelf);
   for (var i = 0; i < urls.length; i++) {
     try {
       var r = await fetch(urls[i], { headers: { 'User-Agent': UA, 'Accept': '*/*' } });
       var text = await r.text();
       var books = parseBooks(unwrap(text));
-      notes.push({ shelf: shelf, variant: i, status: r.status, length: text.length, found: books.length });
+      notes.push({ shelf: shelf, variant: i, status: r.status, length: text.length, found: books.length, head: debug ? text.slice(0, 400) : undefined, url: debug ? urls[i] : undefined });
       if (books.length) return books;
     } catch (err) {
       notes.push({ shelf: shelf, variant: i, error: String((err && err.message) || err) });
@@ -91,7 +91,7 @@ module.exports = async function handler(req, res) {
   var notes = [];
 
   try {
-    var reading = await readShelf(userId, 'currently-reading', notes);
+    var reading = await readShelf(userId, 'currently-reading', notes, debug);
     if (reading.length) {
       var now = reading[0];
       now.status = 'reading';
@@ -100,7 +100,7 @@ module.exports = async function handler(req, res) {
       return res.json(now);
     }
 
-    var read = await readShelf(userId, 'read', notes);
+    var read = await readShelf(userId, 'read', notes, debug);
     if (read.length) {
       var last = read[0];
       last.status = 'finished';
